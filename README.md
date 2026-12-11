@@ -68,7 +68,7 @@ A config key for the Discord Application ID (`client_id`) is planned, with the c
 
 ## Planned telemetry and offsets needed
 
-Discord gives us two text lines plus the elapsed timer. The table below is the full wanted list. **No verified GTA VI PC offsets are published in this repo yet.** Every offset has to be hunted and confirmed for a specific game build. Layouts from earlier RAGE games are a place to start looking, not facts about this game, so do not copy offsets from another game or another build.
+Discord gives us two text lines plus the elapsed timer. The table below is the full wanted list. For an example of the end result, see [BloodborneRPC](https://github.com/erezeth/BloodborneRPC): a companion that reads game telemetry (current area, boss, player stats) read only and shows it on Discord. That is the kind of status this table aims for, with GTA VI fields instead. **No verified GTA VI PC offsets are published in this repo yet.** Every offset has to be hunted and confirmed for a specific game build. Layouts from earlier RAGE games are a place to start looking, not facts about this game, so do not copy offsets from another game or another build.
 
 | Field | Discord line | What has to come from memory | Type |
 |---|---|---|---|
@@ -175,7 +175,6 @@ What will not be merged: anything that writes to game memory, injects code from 
 
 ## Credits
 
-- [erezeth/BloodborneRPC](https://github.com/erezeth/BloodborneRPC) for the layout of this README and as a reference for how a small read only Discord companion is described. No code was taken from it.
 - Contributors who hunt offsets and test builds, pending, see the issues.
 
 ## License
