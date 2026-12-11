@@ -4,7 +4,7 @@
 //! process exists. Nothing is read from or written to game memory.
 //!
 //! shortcut: presence is binary (running / not running). Richer telemetry
-//! (driving state, loading, pause) is left to contributors — see README.
+//! (driving state, loading, pause) is left to contributors. See README.
 
 mod gui;
 
@@ -148,7 +148,7 @@ impl Watcher {
             return format!("Waiting for {}...", cfg.process_name);
         }
         if self.shown {
-            return "Running — Grand Theft Auto VI detected".to_string();
+            return "Running: Grand Theft Auto VI detected".to_string();
         }
         let started = *self.started_at.get_or_insert_with(|| {
             std::time::SystemTime::now()
@@ -171,11 +171,11 @@ impl Watcher {
         match result {
             Ok(()) => {
                 self.shown = true;
-                "Running — Grand Theft Auto VI detected".to_string()
+                "Running: Grand Theft Auto VI detected".to_string()
             }
             Err(e) => {
                 self.client = None;
-                format!("Failed to connect to Discord ({e}) — retrying automatically")
+                format!("Failed to connect to Discord ({e}). Retrying automatically")
             }
         }
     }

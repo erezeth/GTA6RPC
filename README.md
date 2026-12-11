@@ -1,227 +1,185 @@
 # GTA6RPC
 
-Discord Rich Presence for GTA VI on Windows: a tiny GUI + watcher that shows
-**Grand Theft Auto VI** (with Discord's elapsed-time counter) while the game
-process is running, and clears it when the game exits.
+> **In development.** The basic watcher works today. Richer in game status is still being improved, and the plan below is open for anyone who wants to take part.
 
-Today the presence is binary — running / not running. No mods, no injection,
-no writes to game memory, and no memory reading yet. The planned telemetry
-below (in-game state read from memory offsets, or from a script-hook state
-file) is how richer status lines will be added, read-only.
+Discord Rich Presence for GTA VI on Windows. Pick the game exe, press Start, and Discord shows **Grand Theft Auto VI** with an elapsed timer while the game is running. The presence clears itself when the game exits.
+
+Today the presence is binary, running or not running. In game telemetry (area, vehicle, mission and so on) is planned, not shipped yet. See the telemetry section below for what is needed.
+
+## Features
+
+Today:
+
+- **Elapsed timer:** Discord shows how long the current session has been running.
+- **Automatic clear:** presence disappears when the game process exits.
+- **Small GUI and CLI:** same watcher behind both, see Run below.
+- **No game files touched:** this tool only checks whether the process exists. It does not read or write game memory, and it does not inject anything.
+
+Planned, once offsets are hunted and verified per game build:
+
+- **On foot or driving:** details line such as "Driving in Leonida".
+- **Region:** state line derived from player coordinates.
+- **Vehicle and speed:** vehicle name and speed in km/h while driving.
+- **Mission or chapter:** from a script global, per build.
+- **Loading and paused:** shown instead of the plain running state.
+
+## How it works
+
+- **Process watch.** `Watcher::step()` in `src/main.rs` polls every 3 seconds using a Toolhelp32 snapshot. If the exe you picked is running, it sets the Discord activity once with a start timestamp. If not, it clears the activity. Discord errors are caught and retried on the next poll.
+- **GUI.** `src/gui.rs` is a minimal Win32 window written with raw FFI. No GUI framework. It has an exe picker (native file dialog), Start/Stop buttons and a status line. A background thread runs the same `Watcher` as the CLI.
+- **Telemetry, later.** Planned backends feed one shared snapshot and `Watcher::step()` formats it into the two Discord text lines (`details` and `state`, 128 characters each). If telemetry is missing or invalid for the running build, presence falls back to the plain binary state.
+
+## Requirements
+
+- Windows 10 or 11.
+- Rust, to build from source.
+- The Discord desktop app running, with *User Settings, Activity Privacy, Share my detected activity* turned on. The presence will not show without it.
+- Your own copy of the game. No game files are included here.
 
 ## Run
 
-Requires Rust to build and the Discord desktop app running.
+There are no release downloads yet. Build from source:
 
 ```
-cargo run --release -- --gui   # GUI: pick exe, Start/Stop
-cargo run --release            # CLI loop (prints status changes)
-cargo run --release -- --once  # one-shot probe: {"running":true|false}
-cargo test                     # unit tests (no game needed)
+cargo run --release -- --gui   GUI, pick exe, Start/Stop
+cargo run --release            CLI loop, prints status changes
+cargo run --release -- --once  One shot probe, prints {"running":true|false}
+cargo test                     Unit tests, no game needed
 ```
 
-`config.json` remembers the picked exe (`exe_path`) and its file name
-(`process_name`, the watched process). `config.example.json` is a template.
+`config.json` must sit next to `Cargo.toml`. The GUI writes the exe you pick there (`exe_path`) plus its file name (`process_name`, the process actually watched). `config.example.json` is a template if you want to write it by hand.
 
-The Discord Application ID is compiled in (`DISCORD_APP_ID` in `src/main.rs`,
-owned by the maintainer). If you fork and publish your own build, replace it
-with your own Application ID from the
-[Discord Developer Portal](https://discord.com/developers/applications)
-(app name = the text Discord shows). Uploading Rich Presence artwork is
-optional and goes through the portal, not this repo.
+The watched process name must be the exe that really runs the game. Some launchers spawn the game under a different binary name, so pick that exe in the GUI.
 
-## How it works (today)
+### Discord Application ID
 
-- `src/main.rs` — `Watcher::step()` polls the process every 3 s
-  (Toolhelp32 snapshot). Running → set activity once with a start timestamp;
-  not running → clear it. Discord errors are caught and retried next poll.
-- `src/gui.rs` — minimal Win32 GUI (raw FFI, no GUI framework): exe picker
-  (native file dialog), Start/Stop, status line. A background thread runs
-  the same `Watcher` the CLI loop uses.
+The ID is compiled in (`DISCORD_APP_ID` in `src/main.rs`) and belongs to the maintainer. If you publish your own build, replace it with your own ID from the [Discord Developer Portal](https://discord.com/developers/applications). The app name you set there is the text Discord shows. Rich Presence artwork is also uploaded there, not in this repo. Both are still wanted as config options, see Contributing below.
 
-## Project plan
+## Configuration
 
-The goal is a presence that tells friends what the player is actually doing,
-without ever modifying the game:
+`config.json` holds two keys today:
 
-```
-details line  =  activity        e.g. "Driving in Leonida"
-state line    =  detail          e.g. "Rapide GT — 142 km/h" · "Vice City"
-elapsed timer =  session start   (Discord renders it automatically)
-```
-
-Phases, in order:
-
-| Phase | Work | Status |
+| Key | Default | Meaning |
 |---|---|---|
-| 0 | Binary presence: process watch + Discord IPC, CLI + GUI | Done |
-| 1 | Telemetry spec + memory-offset hunt per game build (below) | Open — offsets needed |
-| 2 | Read-only telemetry backend: `ReadProcessMemory` behind a config flag, validated per field, falls back to binary presence when offsets are missing/invalid for the running build | Planned |
-| 3 | Alternative backend: ViceHook `.asi` plugin writing a small state file the watcher reads (for users who already run a script hook; see Contributions) | Planned |
-| 4 | Richer status lines from telemetry: region, vehicle + speed, mission/chapter, loading/paused | Planned |
-| 5 | Polish: configurable Discord Application ID in `config.json`, artwork via config, per-build offset set auto-selected by exe hash | Planned |
+| `exe_path` | empty | Full path to the game exe you picked |
+| `process_name` | `game_scarlett_master.exe` | File name of the process to watch |
 
-Both backends (2 and 3) feed one shared telemetry snapshot; `Watcher::step()`
-only formats it into the two Discord text lines. That keeps the binary
-fallback trivial: no telemetry → `details = "Grand Theft Auto VI"`.
+A config key for the Discord Application ID (`client_id`) is planned, with the compiled in value as the default, so forks would not need a rebuild. It does not exist yet.
 
-### Non-goals
+## Planned telemetry and offsets needed
 
-- No writing to game memory, no code injection by this app, no dependency on
-  a closed-source trainer being installed.
-- No calls into game functions by guessed signature.
+Discord gives us two text lines plus the elapsed timer. The table below is the full wanted list. **No verified GTA VI PC offsets are published in this repo yet.** Every offset has to be hunted and confirmed for a specific game build. Layouts from earlier RAGE games are a place to start looking, not facts about this game, so do not copy offsets from another game or another build.
 
-## Telemetry: fields, Discord mapping, and offsets needed
+| Field | Discord line | What has to come from memory | Type |
+|---|---|---|---|
+| Process running | gates everything | Process name to PID, Toolhelp32 | none, done already |
+| Session start | elapsed timer | none, wall clock when the process was first seen | unix seconds, done already |
+| Player coordinates | feeds region and driving | pointer chain: world pointer, local ped, entity position | `f32 x, y, z` |
+| Region or county | `state`, or part of `details` | none directly. Derived from coordinates through a coordinate box table per build | table lookup |
+| On foot vs driving | `details` | local ped to vehicle pointer, or an in vehicle flag on the ped | pointer, or `bool`/`u8` |
+| Vehicle name | `state` while driving | vehicle pointer to model hash, or to a model name string | `u32` hash, or `char*` |
+| Speed | `state` while driving | vehicle to velocity vector, magnitude times 3.6 | `f32 x, y, z` |
+| Wanted level, optional | suffix on `state` | local ped or player info to wanted level field | `u8`, range 0 to 5 |
+| Health, optional | not shown by default | local ped to health. Easy way to check a ped chain works | `f32` |
+| Mission or chapter | `details` or `state` | script global, index per build, to a mission enum or string | `u32` or string |
+| Loading screen | `details` | a loading flag if one is found, or disk read delta via `GetProcessIoCounters` | `bool`, or IO counters |
+| Paused | `details` | a pause flag if one is found, or idle IO and CPU while the process lives | `bool`, or heuristic |
 
-Discord Rich Presence gives us two text lines (`details`, `state`, 128 chars
-each) plus an elapsed timer and optional artwork. The table below is the
-full wishlist. **No verified GTA VI PC offsets are published in this repo
-yet** — every offset must be hunted and confirmed per game build (see
-"Hunting an offset" below). Structures in earlier RAGE games (world pointer,
-ped pool, ped/vehicle structs, script globals) are a starting hypothesis for
-where to look, not confirmed GTA VI facts; do not copy offsets from another
-game or another build.
+### What one offset entry has to record
 
-| # | Telemetry field | Discord line | Example | Needed from memory | Type | Notes / validation |
-|---|---|---|---|---|---|---|
-| 1 | Process running | (gates everything) | — | Process name → PID (Toolhelp32) | — | Already implemented. No offset. |
-| 2 | Session start | Elapsed timer | `12:34` elapsed | None — wall clock when process first seen | unix seconds | Already implemented. |
-| 3 | Player coordinates | feeds #4, #5 | — | Pointer chain: world pointer → local ped → entity position | `f32 x, y, z` | Ped lives in a pool array, so shallow chains may not exist; chain must survive restart + fast travel. Validate: finite, plausible map bounds, changes only when moving. |
-| 4 | Region / county | `state` (on foot) or part of `details` | `On foot in Leonida` / `Vice City` | None directly — derived from #3 via a coordinate-box table per build/map | — | Needs the coords offset (#3) plus a calibrated region table. Coordinate-box calibration alone proved too inaccurate to ship before; validate borders on foot and in vehicles. |
-| 5 | On foot vs. driving | `details` | `Driving in Leonida` / `On foot in Leonida` | Local ped → vehicle pointer, or an in-vehicle flag on the ped | pointer or `bool`/`u8` | Validate both transitions (enter/exit vehicle). A null vehicle pointer while on foot is the expected off state. |
-| 6 | Vehicle name/model | `state` (driving) | `Rapide GT` | Vehicle pointer (#5) → model hash or model-name pointer | `u32` hash or `char*` | Hash needs a hash→display-name table per build; a name pointer is preferable if it exists. |
-| 7 | Speed | `state` (driving) | `142 km/h` | Vehicle → velocity vector | `f32 x, y, z` | Magnitude × 3.6. Validate stationary = ~0, and sanity-cap absurd values (bogus pointer). |
-| 8 | Wanted level (optional) | `state` suffix | `Wanted ★★★` | Local ped / player info → wanted-level field | `u8` (0–5) | Cheap once the ped chain (#3) exists. Validate against the HUD stars. |
-| 9 | Health (optional) | nowhere by default | — | Local ped → health | `f32` | Only useful if a future line wants it; listed because it is the easiest field to verify a ped chain with (damage/heal and watch it move). |
-| 10 | Mission / chapter | `details` or `state` | `Chapter: …` | Script global (global array index per build) → mission/chapter enum or string | `u32` enum / string | Most build-sensitive field; globals shift between builds. Needs a per-build global index + enum→text table. |
-| 11 | Loading screen | `details` | `On Loading Screen` | Either a game-state flag (loading bool) if one is found, or heuristic: process disk-read delta via `GetProcessIoCounters` | `bool`, or IO counters | Heuristic needs no offset and is testable today; calibrate thresholds (heavy reads = loading). Prefer a real flag if hunted. |
-| 12 | Paused | `details` state | `Paused` | Pause-menu flag if found, or heuristic: idle IO/CPU while process alive | `bool`, or heuristic | Same caveat as #11: a found flag wins over heuristics. |
+A single number is never enough. ASLR moves the module base on every launch and every game patch reshuffles the layout, so each field needs:
 
-### What an "offset entry" must contain
+- **Build:** exe name and SHA256 hash (version string if known), so the right set is picked and a stale set gets rejected instead of reading garbage.
+- **Base:** module the chain starts in, plus a static offset from module base or an AOB signature for finding the base again.
+- **Pointer chain:** every dereference offset in order. Never a raw absolute address.
+- **Final offset and type:** offset inside the last struct, and the field type.
+- **Validation:** expected range or behaviour (wanted level 0 to 5, finite coordinates, vehicle pointer null on foot, speed near 0 when parked), so a wrong chain reads as "no telemetry" instead of nonsense on your profile.
 
-An offset is never a single magic number. ASLR moves the module base every
-launch, and every game patch reshuffles the layout. A usable offset set for
-one build therefore records, per field:
-
-- **Build identity** — exe file name + SHA-256 hash (or version string), so
-  the right set is picked and stale sets are rejected instead of reading
-  garbage.
-- **Base** — module name the chain starts in (the game exe), plus either a
-  static offset from module base or an AOB signature (with the displacement
-  to the pointer) so the base can be re-found after ASLR/repatch.
-- **Pointer chain** — each dereference offset in order, e.g. the illustrative
-  placeholder `[0x0, 0x0]` below. Never a raw absolute address.
-- **Final offset + type** — offset of the field inside the last struct, and
-  its type (`f32`, `u8`, `bool`, pointer, vector3, …).
-- **Validation** — expected range/behaviour (e.g. wanted level 0–5, finite
-  coordinates) so a wrong chain reads as "no telemetry", never as nonsense
-  on the status line.
-
-Proposed shape for a per-build offset set (illustrative values only —
-`0x0` means "not hunted yet", nothing here is a real GTA VI address):
+Illustrative shape only. `0x0` means not hunted yet, and nothing below is a real GTA VI address:
 
 ```jsonc
 {
   "build": { "exe": "game_scarlett_master.exe", "sha256": "<exe hash>" },
   "fields": {
-    "player_coords":   { "base": "<module+AOB or +0x0>", "chain": [0, 0], "offset": 0, "type": "vec3f" },
-    "in_vehicle":      { "base": "<module+AOB or +0x0>", "chain": [0, 0], "offset": 0, "type": "bool" },
-    "vehicle_model":   { "base": "<module+AOB or +0x0>", "chain": [0, 0], "offset": 0, "type": "u32" },
-    "vehicle_speed":   { "base": "<module+AOB or +0x0>", "chain": [0, 0], "offset": 0, "type": "vec3f" },
-    "wanted_level":    { "base": "<module+AOB or +0x0>", "chain": [0, 0], "offset": 0, "type": "u8" },
-    "mission_global":  { "base": "<module+AOB or +0x0>", "chain": [0, 0], "offset": 0, "type": "u32" }
+    "player_coords":  { "base": "<module+AOB or +0x0>", "chain": [0, 0], "offset": 0, "type": "vec3f" },
+    "in_vehicle":     { "base": "<module+AOB or +0x0>", "chain": [0, 0], "offset": 0, "type": "bool" },
+    "vehicle_model":  { "base": "<module+AOB or +0x0>", "chain": [0, 0], "offset": 0, "type": "u32" },
+    "vehicle_speed":  { "base": "<module+AOB or +0x0>", "chain": [0, 0], "offset": 0, "type": "vec3f" },
+    "wanted_level":   { "base": "<module+AOB or +0x0>", "chain": [0, 0], "offset": 0, "type": "u8" },
+    "mission_global": { "base": "<module+AOB or +0x0>", "chain": [0, 0], "offset": 0, "type": "u32" }
   }
 }
 ```
 
-### Hunting an offset (Cheat Engine workflow)
+### Hunting an offset with Cheat Engine
 
-1. Start from a field you can control and observe: health (damage/heal),
-   coordinates (walk/drive and watch them change), wanted level (commit a
-   crime), speed (stop vs. full throttle).
-2. Find the changing value, then use pointer-scan / "find what accesses"
-   to walk up to a chain rooted in the game module. Expect the ped to sit
-   in a pool array — a chain that only works until you change area/session
-   is not finished.
-3. Restart the game and re-verify the exact same chain. Repeat across a
-   fast travel / area change.
-4. Record the AOB signature for the base pointer if a plain static offset
-   does not survive a restart, and note the struct offsets along the chain.
-5. Sanity-check every hop: pointers must be readable, values in range,
-   vehicle pointer null on foot, speed ~0 when parked. A chain that fails
-   validation is reported as a hunt result too — that saves the next person
-   the same dead end.
+1. Start from something you can change and watch: health (take damage, heal), coordinates (walk around), wanted level (commit a crime), speed (parked vs full throttle).
+2. Find the changing value, then pointer scan or "find what accesses this" up to a chain rooted in the game module. Expect the ped to live in a pool array, so a chain that breaks when you change area or session is not finished.
+3. Restart the game and check the same chain again. Repeat after a fast travel or area change.
+4. If a static offset does not survive a restart, record an AOB signature for the base pointer instead.
+5. Sanity check every hop. A chain that fails validation is still a useful result, report it, it saves the next person the same dead end.
 
-Cross-checks that strengthen a submission: the same field read via a
-ViceHook native with the same value, or two independent hunts agreeing on
-the chain.
+A second hunt agreeing on the chain, or the same value confirmed through a ViceHook native, makes a submission much stronger.
 
-## Open contributions
+### Project plan
 
-Contributions are welcome and open to everyone — offset hunts, the read-only
-backend, the ViceHook backend, region/mission tables, tests, and docs all
-count. Small, focused PRs preferred.
+| Phase | Work | Status |
+|---|---|---|
+| 0 | Binary presence, process watch plus Discord IPC, CLI and GUI | done |
+| 1 | Telemetry spec and offset hunt per build, this section | open, offsets needed |
+| 2 | Read only backend with `ReadProcessMemory`, config flag, binary fallback | planned |
+| 3 | ViceHook backend, small `.asi` plugin writing a state file (see Contributing) | planned |
+| 4 | Richer status lines: region, vehicle, speed, mission, loading, paused | planned |
+| 5 | Configurable Application ID, artwork via config, offset set picked by exe hash | planned |
 
-### Most-wanted, in order
+## Troubleshooting
 
-1. **Any verified offset set for a current build** (fields #3–#10 above) —
-   the single biggest unlock. One field done well beats five guessed.
-2. **Driving / on-foot activity (#5)** — the most-wanted status line. Hook
-   point: `Watcher::step()` choosing the details line instead of the static
-   title. Options: pointer chains read with `ReadProcessMemory`, or the
-   script-hook backend (#4).
-3. **Loading / paused status (#11, #12)** — no offsets required if the
-   `GetProcessIoCounters` disk-read heuristic is calibrated (heavy reads =
-   loading, idle = paused). Hook point: same decision in `step()`.
-4. **ViceHook backend** — a small `.asi` plugin against the ViceHook SDK
-   (MIT, targets this exact game build) calling `PLAYER_PED_ID`,
-   `GET_ENTITY_COORDS`, and `IS_PED_IN_ANY_VEHICLE` natives, writing a state
-   file the watcher reads. This sidesteps memory hunting entirely for users
-   who already run a script hook. Native calls inside ViceHook are
-   fault-guarded; do not call game functions by guessed signature.
-5. **Region / chapter tables (#4, #10)** — coordinate-box → region names and
-   script-global → mission/chapter text, per build.
-6. **Configurable Discord Application ID** — move the compiled-in constant
-   to `config.json` / environment with a sane default, so forks don't need a
-   rebuild.
-7. **Artwork** — `largeImage`/`largeText` assets wired through config, for
-   builds whose portal app has uploaded art.
-8. **Tests** — more unit coverage around config parsing and process-name
-   matching; the hunt-free core should stay testable without the game.
+| What you see | Likely cause |
+|---|---|
+| GUI status stuck on "Waiting for ..." | `process_name` in `config.json` is not the exe that actually runs the game. Pick the right exe with Browse |
+| "Failed to connect to Discord" in the CLI | Discord desktop app is not running, or it runs with different privileges than this tool |
+| Presence never appears but the game runs | Check the Activity Privacy setting under Requirements. The app name in the Discord Developer Portal also has to match what this build sends |
+| The tool will not start at all | `config.json` is missing or invalid. It must sit next to `Cargo.toml`, see `config.example.json` |
+| `--once` prints `{"running":false}` while you play | Same cause as the first row, the watched process name is wrong |
 
-### How to contribute an offset set
+## Contributing
 
-Open an issue first for anything large, then a PR containing:
+Contributions are open to everyone. Offset hunts count just as much as code. Small, focused pull requests are easier to review and merge.
 
-- Build identity: exe name + SHA-256 hash (and version if known).
-- Per field: base (module + static offset or AOB signature), pointer chain,
-  final offset, type, and validation range — in the shape shown above.
-- Evidence: value before/after the in-game action that changes it, and
-  confirmation the chain survived a game restart (and area/session change
-  where relevant).
-- A statement that the contribution is read-only: reads only, no writes, no
-  injection from this app.
+Most wanted, in order:
 
-### How to contribute code
+1. **A verified offset set for a current build.** The biggest unlock. One field done well beats five guessed ones.
+2. **Driving / on foot status.** The most wanted status line. It lands in `Watcher::step()`, which would pick the details line based on telemetry instead of the static title.
+3. **Loading and paused status.** Needs no offsets if the `GetProcessIoCounters` heuristic gets calibrated: heavy disk reads mean loading, idle means paused.
+4. **ViceHook backend.** A small `.asi` plugin against the ViceHook SDK (MIT, targets this game build) calling `PLAYER_PED_ID`, `GET_ENTITY_COORDS` and `IS_PED_IN_ANY_VEHICLE`, writing a state file the watcher reads. This skips memory hunting for people who already run a script hook. Native calls there are fault guarded, do not call game functions by guessed signature.
+5. **Region and chapter tables.** Coordinate boxes to region names, script globals to mission or chapter text, per build.
+6. **Configurable Discord Application ID** in `config.json`, with the compiled in value as default.
+7. **Artwork** wired through config for builds whose portal app has art uploaded.
+8. **Tests** around config parsing and process name matching, so the core stays testable without the game.
 
-1. Open an issue describing the change (required for large changes).
-2. Fork, branch, keep the diff focused on one field/feature.
-3. `cargo test` must pass; new parsing/format logic gets a unit test.
-4. Telemetry code must degrade gracefully: missing/stale offsets for the
-   running build → binary presence, never a crash or garbage status line.
+How to send an offset set:
 
-What will not be merged: anything that writes to game memory, injects code
-from this app, or depends on a closed-source trainer being installed.
+1. Open an issue first if the change is large. Small hunts can go straight to a pull request.
+2. Include the build identity: exe name, SHA256 hash, version if known.
+3. Per field, include base, pointer chain, final offset, type and validation range, in the shape shown above.
+4. Include evidence: the value before and after the in game action that changes it, and confirmation the chain survived a game restart.
+5. State that the hunt was read only. Reads only, no writes, no injection from this tool.
 
-## Limitations
+How to send code:
 
-- Presence is currently binary: running / not running. In-game telemetry is
-  planned (see Project plan) and needs per-build offsets that have not been
-  hunted/verified yet — this repo intentionally ships none rather than
-  guessed ones.
-- The watched process name must match the exe you launch (some runners spawn
-  the game under a different binary name — pick that exe in the GUI).
+1. Fork and branch, keep the diff to one field or feature.
+2. `cargo test` has to pass. New parsing or formatting logic gets a unit test.
+3. Telemetry code has to degrade gracefully. Missing or stale offsets for the running build means binary presence, never a crash or a garbage status line.
+
+What will not be merged: anything that writes to game memory, injects code from this tool, or depends on a closed source trainer being installed.
+
+## Credits
+
+- [erezeth/BloodborneRPC](https://github.com/erezeth/BloodborneRPC) for the layout of this README and as a reference for how a small read only Discord companion is described. No code was taken from it.
+- Contributors who hunt offsets and test builds, pending, see the issues.
 
 ## License
 
-MIT — see `LICENSE`.
+MIT, see `LICENSE`.
+
+*GTA VI and Grand Theft Auto are trademarks of their respective owners. This is an unofficial, fan made project and is not affiliated with or endorsed by Rockstar Games, Take Two Interactive, or Discord. No game files are included.*

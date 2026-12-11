@@ -202,7 +202,7 @@ fn on_browse(hwnd: HWND) {
         save_config(&cfg);
         let mut s = shared_lock();
         s.exe_path = path.clone();
-        s.status = format!("Exe selected: {path} — press Start");
+        s.status = format!("Exe selected: {path}. Press Start");
     }
 }
 
@@ -234,7 +234,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) 
                     s.status = if s.running {
                         "Starting watcher...".into()
                     } else {
-                        "Stopped — press Start".into()
+                        "Stopped. Press Start".into()
                     };
                 }
                 _ => {}
@@ -282,7 +282,7 @@ pub fn run() {
                 if watcher.shown {
                     watcher.clear();
                 }
-                "Stopped — press Start".to_string()
+                "Stopped. Press Start".to_string()
             };
             shared_lock().status = status;
             std::thread::sleep(POLL);
