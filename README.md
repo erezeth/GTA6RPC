@@ -1,7 +1,5 @@
 # GTA6RPC
 
-> **In development.** The watcher and an optional ViceHook telemetry plugin work today. Region and mission detection are still open, see the telemetry section below.
-
 Discord Rich Presence for GTA VI on Windows. Pick the game exe, press Start, and Discord shows **Grand Theft Auto VI** with an elapsed timer while the game is running. The presence clears itself when the game exits.
 
 With the optional telemetry plugin installed, the presence also shows driving/on foot, speed, loading, and paused states. Without it, presence stays binary. GTA6RPC itself never needs ViceHook.
