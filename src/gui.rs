@@ -7,7 +7,7 @@
 use std::ffi::c_void;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use super::{exe_name, load_config, save_config, Watcher, POLL};
+use super::{exe_name, load_config, plugin_installed, save_config, support_line, Watcher, POLL};
 
 type HWND = *mut c_void;
 type WndProc = extern "system" fn(HWND, u32, usize, isize) -> isize;
@@ -21,19 +21,41 @@ const WM_CREATE: u32 = 0x0001;
 const WM_DESTROY: u32 = 0x0002;
 const WM_COMMAND: u32 = 0x0111;
 const WM_TIMER: u32 = 0x0113;
+const WM_CLOSE: u32 = 0x0010;
+const WM_USER: u32 = 0x0400;
+const TRAY_CALLBACK: u32 = WM_USER + 1001;
+const WM_LBUTTONDBLCLK: usize = 0x0203;
+const WM_RBUTTONUP: usize = 0x0205;
+const SW_HIDE: i32 = 0;
+const SW_SHOW: i32 = 5;
+const BS_CHECKBOX: u32 = 0x0002;
+const BM_GETCHECK: u32 = 0x00F0;
+const BM_SETCHECK: u32 = 0x00F1;
+const BST_CHECKED: isize = 1;
+const NIM_ADD: u32 = 0;
+const NIM_DELETE: u32 = 2;
+const NIF_MESSAGE: u32 = 0x0001;
+const NIF_ICON: u32 = 0x0002;
+const NIF_TIP: u32 = 0x0004;
 const ID_BROWSE: usize = 1002;
 const ID_START: usize = 1005;
+const ID_TRAY: usize = 1007;
+const ID_TRAY_OPEN: usize = 2001;
+const ID_TRAY_EXIT: usize = 2002;
 
 pub struct Shared {
     running: bool,
     exe_path: String,
     status: String,
+    tray_enabled: bool,
 }
 
 static SHARED: OnceLock<Mutex<Shared>> = OnceLock::new();
 static mut HW_EXE: HWND = std::ptr::null_mut();
 static mut HW_STATUS: HWND = std::ptr::null_mut();
 static mut HW_START: HWND = std::ptr::null_mut();
+static mut HW_TRAY: HWND = std::ptr::null_mut();
+static mut SINGLE_INSTANCE: *mut c_void = std::ptr::null_mut();
 
 #[repr(C)]
 struct WndClassW {
@@ -122,6 +144,114 @@ extern "system" {
     fn SetTimer(hwnd: HWND, id: usize, millis: u32, proc: *mut c_void) -> usize;
     fn GetModuleHandleW(name: *const u16) -> *mut c_void;
     fn GetOpenFileNameW(open: *mut OpenFileNameW) -> i32;
+    fn LoadIconW(instance: *mut c_void, name: *const u16) -> *mut c_void;
+    fn Shell_NotifyIconW(op: u32, data: *mut NotifyIconDataW) -> i32;
+    fn CreatePopupMenu() -> *mut c_void;
+    fn AppendMenuW(menu: *mut c_void, flags: u32, item: usize, text: *const u16) -> i32;
+    fn TrackPopupMenu(menu: *mut c_void, flags: u32, x: i32, y: i32, reserved: i32, hwnd: HWND, rect: *mut c_void) -> i32;
+    fn DestroyMenu(menu: *mut c_void) -> i32;
+    fn GetCursorPos(pt: *mut Point) -> i32;
+    fn SetForegroundWindow(hwnd: HWND) -> i32;
+    fn DestroyWindow(hwnd: HWND) -> i32;
+    fn SendMessageW(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> isize;
+    fn CreateMutexW(attrs: *mut c_void, initial_owner: i32, name: *const u16) -> *mut c_void;
+    fn GetLastError() -> u32;
+    fn FindWindowW(class_name: *const u16, title: *const u16) -> HWND;
+}
+
+/// One GUI instance per session. A second launch restores the first
+/// window and exits. Handle intentionally leaked for process lifetime.
+fn claim_single_instance() -> bool {
+    // SAFETY: mutex name is a static string owned by this call via wide().
+    unsafe {
+        let name = wide("Local\\GTA6RPC");
+        let handle = CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr());
+        if handle.is_null() {
+            return true; // fail open: a second copy beats no window
+        }
+        SINGLE_INSTANCE = handle;
+        if GetLastError() == 183 {
+            // ERROR_ALREADY_EXISTS: bring the running window forward.
+            let class = wide("Gta6RpcWindow");
+            let hwnd = FindWindowW(class.as_ptr(), std::ptr::null());
+            if !hwnd.is_null() {
+                ShowWindow(hwnd, SW_SHOW);
+                SetForegroundWindow(hwnd);
+            }
+            false
+        } else {
+            true
+        }
+    }
+}
+
+#[repr(C)]
+struct NotifyIconDataW {
+    cb_size: u32,
+    hwnd: HWND,
+    uid: u32,
+    flags: u32,
+    callback_message: u32,
+    icon: *mut c_void,
+    tip: [u16; 128],
+    state: u32,
+    state_mask: u32,
+    info: [u16; 256],
+    version: u32,
+    info_title: [u16; 64],
+    info_flags: u32,
+    guid_item: [u8; 16],
+    balloon_icon: *mut c_void,
+}
+
+fn notify_data(hwnd: HWND) -> NotifyIconDataW {
+    // SAFETY: all-zero is a valid NotifyIconDataW; fields we use are set below.
+    let mut data: NotifyIconDataW = unsafe { std::mem::zeroed() };
+    data.cb_size = size_of::<NotifyIconDataW>() as u32;
+    data.hwnd = hwnd;
+    data.uid = 1;
+    data
+}
+
+/// App icon embedded from assets/app.ico (resource id 1), null if absent.
+fn app_icon() -> *mut c_void {
+    // SAFETY: resource id 1 is linked by build.rs when windres is available.
+    unsafe { LoadIconW(GetModuleHandleW(std::ptr::null()), 1usize as *const u16) }
+}
+
+fn add_tray_icon(hwnd: HWND) {
+    let mut data = notify_data(hwnd);
+    data.flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    data.callback_message = TRAY_CALLBACK;
+    data.icon = app_icon();
+    for (i, c) in "GTA VI RPC".encode_utf16().enumerate() {
+        data.tip[i] = c;
+    }
+    // SAFETY: data outlives the call; Shell_NotifyIconW copies what it needs.
+    unsafe { Shell_NotifyIconW(NIM_ADD, &mut data) };
+}
+
+fn remove_tray_icon(hwnd: HWND) {
+    let mut data = notify_data(hwnd);
+    // SAFETY: same lifetime as add_tray_icon.
+    unsafe { Shell_NotifyIconW(NIM_DELETE, &mut data) };
+}
+
+fn show_tray_menu(hwnd: HWND) {
+    // SAFETY: menu handles are created and destroyed in this function.
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return;
+        }
+        AppendMenuW(menu, 0, ID_TRAY_OPEN, wide("Open").as_ptr());
+        AppendMenuW(menu, 0, ID_TRAY_EXIT, wide("Exit").as_ptr());
+        let mut pt = Point { x: 0, y: 0 };
+        GetCursorPos(&mut pt);
+        SetForegroundWindow(hwnd);
+        TrackPopupMenu(menu, 0x0002, pt.x, pt.y, 0, hwnd, std::ptr::null_mut());
+        DestroyMenu(menu);
+    }
 }
 
 fn set_text(hwnd: HWND, text: &str) {
@@ -216,6 +346,9 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) 
                 HW_EXE = control(hwnd, "EDIT", &s.exe_path, 1001, 20, 36, 320, 24, WS_BORDER | WS_TABSTOP);
                 HW_STATUS = control(hwnd, "STATIC", &s.status, 1006, 20, 120, 440, 50, 0);
                 HW_START = control(hwnd, "BUTTON", "Start", ID_START, 20, 80, 140, 30, WS_TABSTOP);
+                HW_TRAY = control(hwnd, "BUTTON", "Minimize to tray", ID_TRAY, 170, 80, 170, 30, WS_TABSTOP | BS_CHECKBOX);
+                // SAFETY: HW_TRAY was just created above.
+                SendMessageW(HW_TRAY, BM_SETCHECK, s.tray_enabled as usize, 0);
             }
             drop(s);
             control(hwnd, "BUTTON", "Browse...", ID_BROWSE, 350, 36, 110, 24, WS_TABSTOP);
@@ -237,9 +370,67 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) 
                         "Stopped. Press Start".into()
                     };
                 }
+                ID_TRAY => {
+                    // SAFETY: HW_TRAY created in WM_CREATE.
+                    // The click notification arrives with the pre-click state
+                    // in this window, so flip it here and write it back.
+                    let checked = unsafe { SendMessageW(HW_TRAY, BM_GETCHECK, 0, 0) } != BST_CHECKED;
+                    // SAFETY: HW_TRAY created in WM_CREATE.
+                    unsafe {
+                        SendMessageW(HW_TRAY, BM_SETCHECK, checked as usize, 0);
+                    }
+                    shared_lock().tray_enabled = checked;
+                    let mut cfg = load_config();
+                    cfg.minimize_to_tray = checked;
+                    save_config(&cfg);
+                    if checked {
+                        add_tray_icon(hwnd);
+                    } else {
+                        remove_tray_icon(hwnd);
+                    }
+                }
+                ID_TRAY_OPEN => {
+                    // SAFETY: hwnd is the living main window.
+                    unsafe {
+                        ShowWindow(hwnd, SW_SHOW);
+                        SetForegroundWindow(hwnd);
+                    }
+                }
+                ID_TRAY_EXIT => {
+                    // SAFETY: destroying the main window quits via WM_DESTROY.
+                    unsafe {
+                        DestroyWindow(hwnd);
+                    }
+                }
                 _ => {}
             }
             0
+        }
+        x if x == TRAY_CALLBACK => {
+            match lparam as usize {
+                WM_LBUTTONDBLCLK => {
+                    // SAFETY: hwnd is the living main window.
+                    unsafe {
+                        ShowWindow(hwnd, SW_SHOW);
+                        SetForegroundWindow(hwnd);
+                    }
+                }
+                WM_RBUTTONUP => show_tray_menu(hwnd),
+                _ => {}
+            }
+            0
+        }
+        WM_CLOSE => {
+            if shared_lock().tray_enabled {
+                // SAFETY: hwnd is the living main window.
+                unsafe {
+                    ShowWindow(hwnd, SW_HIDE);
+                }
+                0
+            } else {
+                // SAFETY: default close handling destroys the window.
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
         }
         WM_TIMER => {
             let s = shared_lock();
@@ -247,6 +438,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) 
             0
         }
         WM_DESTROY => {
+            remove_tray_icon(hwnd);
             // SAFETY: standard quit path.
             unsafe { PostQuitMessage(0) };
             0
@@ -259,6 +451,9 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) 
 }
 
 pub fn run() {
+    if !claim_single_instance() {
+        return;
+    }
     let cfg = load_config();
     let initial_exe = if !cfg.exe_path.is_empty() {
         cfg.exe_path.clone()
@@ -266,9 +461,13 @@ pub fn run() {
         cfg.process_name.clone()
     };
     let _ = SHARED.set(Mutex::new(Shared {
+        tray_enabled: cfg.minimize_to_tray,
         running: false,
         exe_path: initial_exe,
-        status: "Pick the game exe, then press Start.".into(),
+        status: format!(
+            "Pick the game exe, then press Start.\n{}",
+            support_line(None, plugin_installed(&cfg))
+        ),
     }));
 
     std::thread::spawn(move || {
@@ -297,7 +496,7 @@ pub fn run() {
         wnd_extra: 0,
         // SAFETY: module handle valid for RegisterClassW duration and beyond (process lifetime).
         instance: unsafe { GetModuleHandleW(std::ptr::null()) },
-        icon: std::ptr::null_mut(),
+        icon: app_icon(),
         cursor: std::ptr::null_mut(),
         background: 6 as *mut c_void, // COLOR_WINDOW + 1
         menu_name: std::ptr::null(),
@@ -323,6 +522,9 @@ pub fn run() {
         );
         if hwnd.is_null() {
             return;
+        }
+        if shared_lock().tray_enabled {
+            add_tray_icon(hwnd);
         }
         ShowWindow(hwnd, 1);
         UpdateWindow(hwnd);

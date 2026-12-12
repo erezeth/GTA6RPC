@@ -1,10 +1,10 @@
 # GTA6RPC
 
-> **In development.** The basic watcher works today. Richer in game status is still being improved, and the plan below is open for anyone who wants to take part.
+> **In development.** The watcher and an optional ViceHook telemetry plugin work today. Region and mission detection are still open, see the telemetry section below.
 
 Discord Rich Presence for GTA VI on Windows. Pick the game exe, press Start, and Discord shows **Grand Theft Auto VI** with an elapsed timer while the game is running. The presence clears itself when the game exits.
 
-Today the presence is binary, running or not running. In game telemetry (area, vehicle, mission and so on) is planned, not shipped yet. See the telemetry section below for what is needed.
+With the optional telemetry plugin installed, the presence also shows driving/on foot, speed, loading, and paused states. Without it, presence stays binary. GTA6RPC itself never needs ViceHook.
 
 ## Features
 
@@ -13,21 +13,20 @@ Today:
 - **Elapsed timer:** Discord shows how long the current session has been running.
 - **Automatic clear:** presence disappears when the game process exits.
 - **Small GUI and CLI:** same watcher behind both, see Run below.
-- **No game files touched:** this tool only checks whether the process exists. It does not read or write game memory, and it does not inject anything.
+- **No game files touched by this tool:** it only checks whether the process exists and reads a small telemetry file. It does not read or write game memory, and it does not inject anything. The optional plugin is installed by the user separately.
+- **Telemetry plugin (optional):** a small ViceHook `.asi` plugin writes the current state once a second. Details become "Driving in Leonida" (state: speed in km/h, or "Parked"), "On foot in Leonida", "Loading...", or "Game paused". Region and mission/chapter detection are not implemented yet.
 
-Planned, once offsets are hunted and verified per game build:
+Planned, once hunted and verified per game build:
 
-- **On foot or driving:** details line such as "Driving in Leonida".
-- **Region:** state line derived from player coordinates.
-- **Vehicle and speed:** vehicle name and speed in km/h while driving.
-- **Mission or chapter:** from a script global, per build.
-- **Loading and paused:** shown instead of the plain running state.
+- **Region:** derived from player coordinates through a coordinate box table.
+- **Vehicle name:** no display-name native exists in the SDK yet.
+- **Mission or chapter:** via the story flow, needs a node-to-chapter table.
 
 ## How it works
 
 - **Process watch.** `Watcher::step()` in `src/main.rs` polls every 3 seconds using a Toolhelp32 snapshot. If the exe you picked is running, it sets the Discord activity once with a start timestamp. If not, it clears the activity. Discord errors are caught and retried on the next poll.
 - **GUI.** `src/gui.rs` is a minimal Win32 window written with raw FFI. No GUI framework. It has an exe picker (native file dialog), Start/Stop buttons and a status line. A background thread runs the same `Watcher` as the CLI.
-- **Telemetry, later.** Planned backends feed one shared snapshot and `Watcher::step()` formats it into the two Discord text lines (`details` and `state`, 128 characters each). If telemetry is missing or invalid for the running build, presence falls back to the plain binary state.
+- **Telemetry.** The optional plugin writes a small text file once a second (state token plus speed). `Watcher::step()` reads it when fresh and formats it into the Discord text lines (`details` and `state`, 128 characters each). If telemetry is missing, stale, or not detected, presence falls back to the plain binary state — or "Game paused" when fresh telemetry was seen before and then stopped.
 
 ## Requirements
 
@@ -41,13 +40,37 @@ Planned, once offsets are hunted and verified per game build:
 There are no release downloads yet. Build from source:
 
 ```
-cargo run --release -- --gui   GUI, pick exe, Start/Stop
-cargo run --release            CLI loop, prints status changes
+cargo run --release            GUI (default), pick exe, Start/Stop
+cargo run --release -- --cli   CLI loop, prints status changes
 cargo run --release -- --once  One shot probe, prints {"running":true|false}
 cargo test                     Unit tests, no game needed
 ```
 
-`config.json` must sit next to `Cargo.toml`. The GUI writes the exe you pick there (`exe_path`) plus its file name (`process_name`, the process actually watched). `config.example.json` is a template if you want to write it by hand.
+`config.json` sits beside the exe in releases. While developing, a `config.json` in the repo root is used when none sits beside the built exe. The GUI writes the exe you pick there (`exe_path`) plus its file name (`process_name`, the process actually watched). `config.example.json` is a template if you want to write it by hand.
+
+### Telemetry plugin (optional)
+
+Rich telemetry **requires [ViceHook](https://github.com/0x000NULL/vicehook)** (0.6.1 is the tested version). `telemetry.asi` links against ViceHook's exports, so it will not load under any other script hook, or with no script hook at all. ViceHook itself targets the GTA VI Xbox build v1.0.2.1 running under a layer such as VIctory, larp, or darner. GTA6RPC.exe does not need ViceHook for binary presence.
+
+Install: copy `ViceHook.dll`, `ViceMenu.asi`, and `telemetry.asi` into your layer's mods folder (for example `%LOCALAPPDATA%\victory\mods`, `<exe folder>\mods` for larp/vodka builds, or the darner mods folder), then start the game as usual. The plugin writes `telemetry.txt` in that same folder once a second. GTA6RPC searches the exe folder's `mods`, darner folders, and the victory folder (in that order), unless `telemetry_path` is set explicitly. The GUI shows whether telemetry was not detected, is installed, or is live.
+
+Available telemetry while the plugin is active:
+
+| Discord shows | Meaning |
+|---|---|
+| `Driving in Leonida` + speed state (`87 km/h`, or `Parked`) | Player is in a vehicle; speed is estimated from coordinate delta |
+| `On foot in Leonida` | Player is on foot |
+| `Loading...` | Loading screen active, or the first 120 seconds after game detection before first telemetry arrives |
+| `Game paused` | The telemetry file stopped updating while the game runs. Inferred, not read from a native: a dead plugin also lands here |
+| `Grand Theft Auto VI` (plain) | No plugin telemetry. Binary presence only |
+
+Not available yet: region/city names, vehicle names, mission or chapter. See the planned telemetry section below.
+
+### Release zip
+
+Close any running GTA6RPC, then run `powershell tools\package.ps1`. It builds the exe and the plugin and writes `dist\GTA6RPC-<version>-win64.zip` containing `GTA6RPC.exe`, `telemetry.asi`, `config.example.json`, and `INSTALL.txt`. ViceHook itself is not bundled; download it from the link above.
+
+Or skip the manual upload: push this repo to GitHub and run the **Release** workflow from the Actions tab (`workflow_dispatch`, optional version override, defaults to `Cargo.toml`). It builds both binaries, downloads the ViceHook SDK from upstream, zips in the same layout, and creates the release with notes generated from `release.md`.
 
 The watched process name must be the exe that really runs the game. Some launchers spawn the game under a different binary name, so pick that exe in the GUI.
 
@@ -57,12 +80,14 @@ The ID is compiled in (`DISCORD_APP_ID` in `src/main.rs`) and belongs to the mai
 
 ## Configuration
 
-`config.json` holds two keys today:
+`config.json` holds these keys:
 
 | Key | Default | Meaning |
 |---|---|---|
 | `exe_path` | empty | Full path to the game exe you picked |
 | `process_name` | `game_scarlett_master.exe` | File name of the process to watch |
+| `telemetry_path` | empty | Explicit path to `telemetry.txt`. Empty means auto-search the mods folders |
+| `minimize_to_tray` | true | Closing the GUI hides it to the tray icon instead of quitting. Double-click the tray icon (or its Open menu) to restore; Exit quits |
 
 A config key for the Discord Application ID (`client_id`) is planned, with the compiled in value as the default, so forks would not need a rebuild. It does not exist yet.
 
@@ -128,8 +153,8 @@ A second hunt agreeing on the chain, or the same value confirmed through a ViceH
 | 0 | Binary presence, process watch plus Discord IPC, CLI and GUI | done |
 | 1 | Telemetry spec and offset hunt per build, this section | open, offsets needed |
 | 2 | Read only backend with `ReadProcessMemory`, config flag, binary fallback | planned |
-| 3 | ViceHook backend, small `.asi` plugin writing a state file (see Contributing) | planned |
-| 4 | Richer status lines: region, vehicle, speed, mission, loading, paused | planned |
+| 3 | ViceHook backend, small `.asi` plugin writing a state file (see Contributing) | done (vehicle/foot, speed, loading, paused) |
+| 4 | Richer status lines: region, vehicle name, mission, chapter | open |
 | 5 | Configurable Application ID, artwork via config, offset set picked by exe hash | planned |
 
 ## Troubleshooting
@@ -175,6 +200,7 @@ What will not be merged: anything that writes to game memory, injects code from 
 
 ## Credits
 
+- [ViceHook](https://github.com/0x000NULL/vicehook) by 0x000NULL (MIT). The telemetry plugin is built against the ViceHook SDK, and its native names come from the GTA VI NativeDB (CC BY 4.0) through that SDK. Telemetry only works with ViceHook.
 - Contributors who hunt offsets and test builds, pending, see the issues.
 
 ## License

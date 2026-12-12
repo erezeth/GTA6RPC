@@ -1,2 +1,5 @@
 /target/
-optional/menyoo-plugin/target/
+/plugin/*.asi
+/plugin/*.obj
+/config.json
+/dist/

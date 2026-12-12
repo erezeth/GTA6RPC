@@ -1,0 +1,75 @@
+name: Release
+
+# Manual release: Actions tab > Release > Run workflow.
+# Builds exe + telemetry plugin, zips them, creates the GitHub release
+# with notes taken from release.md (0.0.0 placeholders replaced by version).
+# shortcut: ViceHook SDK is downloaded from upstream each run (pinned
+# v0.6.1); upgrade path = vendor the SDK if that URL ever changes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version override (blank = version in Cargo.toml)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = "${{ inputs.version }}"
+          if ([string]::IsNullOrWhiteSpace($v)) {
+            $v = (Select-String '^version\s*=' Cargo.toml).Line -replace '.*"(.*)"', '$1'
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "tag=v$v" >> $env:GITHUB_OUTPUT
+
+      - name: Download ViceHook SDK and build telemetry plugin
+        shell: pwsh
+        run: |
+          $url = "https://github.com/0x000NULL/vicehook/releases/download/v0.6.1/ViceHook-0.6.1-windows-x64.zip"
+          Invoke-WebRequest $url -OutFile vicehook.zip
+          Expand-Archive vicehook.zip -DestinationPath vicehook-dl -Force
+          $sdk = "vicehook-dl\ViceHook-0.6.1-windows-x64\SDK"
+          cl /LD /EHsc /I "$sdk\inc" plugin\telemetry.cpp /Fe:plugin\telemetry.asi /link "$sdk\lib\ViceHook.lib"
+          if ($LASTEXITCODE -ne 0) { throw "plugin build failed" }
+
+      - name: Build app
+        shell: pwsh
+        run: cargo build --release
+
+      - name: Stage and zip
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $stage = "dist\GTA6RPC-$env:VERSION-win64"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item target\release\gta6rpc.exe (Join-Path $stage GTA6RPC.exe) -Force
+          Copy-Item plugin\telemetry.asi $stage -Force
+          Copy-Item config.example.json $stage -Force
+          Copy-Item INSTALL.txt $stage -Force
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          Compress-Archive -Path "$stage\*" -DestinationPath "release-assets\GTA6RPC-$env:VERSION-win64.zip" -Force
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          (Get-Content release.md -Raw) -replace '0\.0\.0', $env:VERSION | Set-Content body.md -Encoding utf8
+          gh release create $env:TAG "release-assets\GTA6RPC-$env:VERSION-win64.zip" --title "GTA6RPC $env:TAG" --notes-file body.md

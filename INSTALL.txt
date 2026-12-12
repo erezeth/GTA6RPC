@@ -1,0 +1,62 @@
+GTA6RPC - Discord Rich Presence for GTA VI
+===========================================
+
+BEFORE YOU START
+- Discord desktop app running, with "Share my detected activity" ON in
+  Settings > Activity Privacy.
+- Your own copy of the game, running under a layer such as VIctory,
+  larp/vodka, or darner.
+
+BASIC INSTALL (no extra downloads)
+1. Unzip anywhere, for example Desktop\GTA6RPC.
+2. Run GTA6RPC.exe.
+3. Click Browse and pick the exe that launches your game build
+   (for example the larp/vodka exe).
+4. Click Start. Discord now shows Grand Theft Auto VI with a timer.
+   Closing the window hides the app to the tray icon (double-click it
+   to bring the window back, right-click > Exit to quit). Uncheck
+   "Minimize to tray" if you want Close to quit instead.
+
+OPTIONAL: RICH PRESENCE / TELEMETRY (needs ViceHook)
+Driving/on foot, speed, loading, and paused states only work with
+ViceHook. No other script hook will load our plugin. GTA6RPC.exe
+works fine without it (basic mode above). ViceHook supports the
+GTA VI story build v1.0.2.1 under VIctory, larp, or darner layers.
+
+1. Open https://github.com/0x000NULL/vicehook and download its
+   latest release zip (0.6.1 is the tested version).
+2. Unzip it. Inside is a bin folder holding ViceHook.dll and
+   ViceMenu.asi.
+3. Copy those two files, plus telemetry.asi from this zip, into
+   ONE mods folder - the one belonging to your layer:
+     VIctory:        %LOCALAPPDATA%\victory\mods
+     larp / vodka:   <folder containing your game exe>\mods
+     darner:         %DARNER_HOME%\mods, or if that env var is not
+                     set, %LOCALAPPDATA%\darner\mods
+   Create the mods folder first if it does not exist yet.
+4. Start the game as usual. If the game is already running, press
+   Insert in game instead - ViceHook hot-reloads its plugins.
+5. Done means: pressing F4 in game opens the ViceMenu (ViceHook is
+   loaded), and the GTA6RPC GUI line reads "Telemetry: ..." with the
+   live state. Discord then follows the list below.
+
+WHAT YOU WILL SEE ON DISCORD
+- Driving in Leonida  + speed (or Parked)   while in a vehicle
+- On foot in Leonida                         on foot
+- Loading...                                 loading screen / game start
+- Game paused                                pause menu open
+- Grand Theft Auto VI                        no plugin (basic mode)
+The GUI line "Telemetry: ..." tells you which mode you are in.
+
+IF DISCORD STAYS PLAIN
+- Check the GUI telemetry line: not detected / installed / live.
+- Press F4 in game. No ViceMenu means ViceHook itself did not load:
+  recheck that ViceHook.dll is in the folder your layer actually
+  reads its mods from, then restart the game.
+- Make sure telemetry.asi really sits beside ViceHook.dll.
+- Read ViceHook.log in the mods folder for load errors.
+- Advanced users can set telemetry_path in config.json by hand.
+
+UNINSTALL
+Delete this folder. For telemetry, also remove telemetry.asi from
+the mods folder. Nothing else was changed.
