@@ -1,8 +1,8 @@
 # Release packager: builds GTA6RPC.exe and plugin\telemetry.asi, stages
-# dist\GTA6RPC-<version>-win64\ and zips it. Needs the ViceHook SDK folder
-# (default: ViceHook-0.6.1-windows-x64 in repo root) and g++ on PATH.
-# Without the SDK folder, an existing plugin\telemetry.asi is reused.
-param([string]$SdkPath = "ViceHook-0.6.1-windows-x64")
+# dist\GTA6RPC-<version>-win64\ and zips it. The ViceHook SDK is vendored
+# in third_party\vicehook-sdk; building the plugin needs g++ on PATH.
+# Without the vendored SDK, an existing plugin\telemetry.asi is reused.
+param([string]$SdkPath = "third_party\vicehook-sdk")
 $ErrorActionPreference = "Stop"
 
 $root = (Get-Item $PSScriptRoot).Parent.FullName
@@ -10,9 +10,9 @@ Push-Location $root
 try {
     cargo build --release
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
-    if (Test-Path "$SdkPath\SDK\lib\ViceHook.lib") {
-        g++ -O2 -std=c++17 -shared -static -I "$SdkPath\SDK\inc" plugin\telemetry.cpp `
-            "$SdkPath\SDK\lib\ViceHook.lib" -o plugin\telemetry.asi
+    if (Test-Path "$SdkPath\lib\ViceHook.lib") {
+        g++ -O2 -std=c++17 -shared -static -I "$SdkPath\inc" plugin\telemetry.cpp `
+            "$SdkPath\lib\ViceHook.lib" -o plugin\telemetry.asi
         if ($LASTEXITCODE -ne 0) { throw "plugin build failed" }
     } elseif (Test-Path plugin\telemetry.asi) {
         Write-Host "SDK not found at $SdkPath; reusing existing plugin\telemetry.asi"
