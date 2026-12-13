@@ -20,6 +20,15 @@ Planned, once hunted and verified per game build:
 - **Vehicle name:** no display-name native exists in the SDK yet.
 - **Mission or chapter:** via the story flow, needs a node-to-chapter table.
 
+## Screenshots
+
+<div align="center">
+<img width="288" height="124" alt="Screenshot 2026-12-12 201819" src="https://github.com/user-attachments/assets/4efe720b-34b5-46b0-b695-f9e6dd06f03b" />
+<img width="283" height="127" alt="Screenshot 2026-12-12 201921" src="https://github.com/user-attachments/assets/ad46c53d-3037-42c9-a5bc-14ffac9a4917" />
+<img width="279" height="130" alt="Screenshot 2026-12-12 201933" src="https://github.com/user-attachments/assets/000d0aa2-5a96-4948-8de0-8d0f4902a084" />
+</div>
+
+
 ## How it works
 
 - **Process watch.** `Watcher::step()` in `src/main.rs` polls every 3 seconds using a Toolhelp32 snapshot. If the exe you picked is running, it sets the Discord activity once with a start timestamp. If not, it clears the activity. Discord errors are caught and retried on the next poll.
